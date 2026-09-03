@@ -1,3 +1,6 @@
+[terminal]
+osc52 = "OnlyCopy"
+
 [colors.bright]
 black = "#686868"
 blue = "#59C2FF"
