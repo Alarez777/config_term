@@ -21,6 +21,7 @@ alias xpra="GTK_THEME=Adwaita:dark xpra"
 alias dmesg='dmesg -T'
 alias ddmesg='dmesg'
 alias xcpr='xcp -w0 -r'
+alias mp4box='MP4Box'
 
 
 # Mounts
@@ -53,3 +54,174 @@ rclip() {
     printf "%s" "$path" | /usr/bin/xclip -selection clipboard
     printf "%s\n" "$path"
 }
+
+interlaced_field_order() {
+    local -a files top_files bottom_files progressive_files unknown_files
+    local file field
+    local total=0 interlaced=0 top=0 bottom=0 progressive=0 unknown=0
+
+    files=(*(.N))
+
+    for file in "${files[@]}"; do
+        case "${file:l}" in
+            *.mkv|*.mp4|*.m4v|*.mov|*.avi|*.ts|*.m2ts|*.mts|*.mpg|*.mpeg|*.vob|*.webm)
+                ;;
+            *)
+                continue
+                ;;
+        esac
+
+        (( total++ ))
+
+        field=$(ffprobe -v error \
+            -select_streams v:0 \
+            -show_entries stream=field_order \
+            -of default=nw=1:nk=1 \
+            -- "$file" 2>/dev/null)
+
+        case "$field" in
+            tt|tb)
+                (( interlaced++ ))
+                (( top++ ))
+                top_files+=("$file")
+                ;;
+            bb|bt)
+                (( interlaced++ ))
+                (( bottom++ ))
+                bottom_files+=("$file")
+                ;;
+            progressive)
+                (( progressive++ ))
+                progressive_files+=("$file")
+                ;;
+            *)
+                (( unknown++ ))
+                unknown_files+=("$file")
+                ;;
+        esac
+    done
+
+    if (( total == 0 )); then
+        echo "No se encontraron videos en el directorio actual."
+        return 1
+    fi
+
+    echo
+    echo "Videos analizados: $total"
+    echo "Entrelazados:      $interlaced"
+    echo "Progresivos:       $progressive"
+
+    (( unknown > 0 )) && echo "Desconocidos:      $unknown"
+
+    if (( interlaced == 0 )); then
+        echo
+        echo "No se detectaron videos entrelazados."
+        return
+    fi
+
+    echo
+    echo "Top field first:    $top"
+    echo "Bottom field first: $bottom"
+    echo
+
+    if (( top == interlaced )); then
+        echo "Todos los videos entrelazados son TOP field first."
+
+    elif (( bottom == interlaced )); then
+        echo "Todos los videos entrelazados son BOTTOM field first."
+
+    elif (( top > bottom )); then
+        echo "La mayoría es TOP field first."
+        echo
+        echo "Minoría BOTTOM ($bottom):"
+        printf '  %s\n' "${bottom_files[@]}"
+
+    elif (( bottom > top )); then
+        echo "La mayoría es BOTTOM field first."
+        echo
+        echo "Minoría TOP ($top):"
+        printf '  %s\n' "${top_files[@]}"
+
+    else
+        echo "Está dividido 50/50."
+        echo
+        echo "TOP:"
+        printf '  %s\n' "${top_files[@]}"
+        echo
+        echo "BOTTOM:"
+        printf '  %s\n' "${bottom_files[@]}"
+    fi
+
+    if (( unknown > 0 )); then
+        echo
+        echo "No se pudo determinar field_order en:"
+        printf '  %s\n' "${unknown_files[@]}"
+    fi
+}
+
+videocropsizes() {
+    emulate -L zsh
+    setopt null_glob
+
+    local files=(*.(mkv|mp4|avi|mov|webm|ts|m2ts|m4v))
+    local total=${#files}
+    local i=0
+    local file crop width height key
+    typeset -A counts
+
+    if (( total == 0 )); then
+        echo "No se encontraron videos en el directorio actual."
+        return 1
+    fi
+
+    echo "Analizando $total videos..."
+    echo
+
+    for file in "${files[@]}"; do
+        ((i++))
+
+        printf '[%d/%d] %s\n' "$i" "$total" "$file"
+
+        crop=$(
+            ffmpeg -hide_banner -nostdin \
+                -i "$file" \
+                -vf "cropdetect=limit=24:round=2:reset=0" \
+                -frames:v 300 \
+                -f null - 2>&1 |
+            grep -o 'crop=[0-9]*:[0-9]*:[0-9]*:[0-9]*' |
+            sort |
+            uniq -c |
+            sort -nr |
+            head -n1 |
+            awk '{print $2}'
+        )
+
+        if [[ -z "$crop" ]]; then
+            echo "  No se pudo detectar crop"
+            continue
+        fi
+
+        width=${crop#crop=}
+        width=${width%%:*}
+
+        height=${crop#crop=${width}:}
+        height=${height%%:*}
+
+        key="${width}x${height}"
+        counts[$key]=$(( ${counts[$key]:-0} + 1 ))
+
+        echo "  Detectado: $crop → $key"
+    done
+
+    echo
+    echo "========================================"
+    echo "RESUMEN"
+    echo "========================================"
+
+    for key in ${(k)counts}; do
+        printf '%-12s → %d videos\n' "$key" "${counts[$key]}"
+    done
+
+    echo
+    echo "Total analizado: $total"
+} 
