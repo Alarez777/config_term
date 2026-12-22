@@ -22,6 +22,7 @@ alias dmesg='dmesg -T'
 alias ddmesg='dmesg'
 alias xcpr='xcp -w0 -r'
 alias mp4box='MP4Box'
+alias nv='nevi'
 
 
 # Mounts
